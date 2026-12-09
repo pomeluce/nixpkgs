@@ -16,6 +16,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Determinate Nix 默认启用 lazy-trees，会导致 nix-update 内部获取的
+# /nix/store/...-source 路径未实际物化到磁盘；在 nix-update 原地修改
+# 包文件后，后续 nix-build 调用 builtins.getFlake 会因路径不存在而失败。
+if nix config show 2>/dev/null | grep -x 'lazy-trees = true' >/dev/null; then
+  if [[ -n "${NIX_CONFIG:-}" ]]; then
+    export NIX_CONFIG="${NIX_CONFIG}"$'\n'"lazy-trees = false"
+  else
+    export NIX_CONFIG="lazy-trees = false"
+  fi
+fi
+
 CHECK_ONLY=false
 AUTO_COMMIT=false
 TARGET=""
