@@ -6,7 +6,7 @@
 }:
 
 let
-  version = "nightly-unstable-2026-12-08";
+  version = "nightly-unstable-2026-12-14";
 in
 stdenv.mkDerivation {
   pname = "rime-ice";
@@ -17,9 +17,9 @@ stdenv.mkDerivation {
     repo = "rime-ice";
     # version 是展示用的日期字符串, rev 才是实际 commit hash
     # nix-update --version=branch=main 会同时更新两者
-    rev = "31ab2d1b4d0b12e94ec7346d9994998c4b02ff25";
+    rev = "a324536f15d62f0f46315c4ee93f58d01d294342";
     fetchSubmodules = true;
-    hash = "sha256-55kA+UuFhgJZHZGk5ht9XjGyo48kTZ3qCaVsixOcLlg=";
+    hash = "sha256-OMnjYyg2Mi2wlTnSDJWrk4FnrtRiKGAxwzB0bWJepGo=";
   };
 
   installPhase = ''
