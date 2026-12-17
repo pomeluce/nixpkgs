@@ -13,7 +13,9 @@
 | `ccline`                      | CLI  | CCometixLine —— Rust 终端工具                    |
 | `ccs`                         | CLI  | Claude Code Switcher —— 模型配置切换（Nushell）  |
 | `elegant-theme`               | 主题 | Elegant GRUB2 主题                               |
-| `rime-ice`                    | 数据 | RIME 雾凇拼音输入方案                            |
+| `rime-ice`                    | 数据 | RIME 雾凇拼音输入方案（支持 `.override`）        |
+| `rime-vientiane`              | 数据 | RIME 万象拼音 Base 输入方案（支持 `.override`）  |
+| `rime-vientiane-grammar`      | 数据 | RIME 万象拼音简体中文 LTS 语法模型               |
 | `screenshot`                  | CLI  | 截图工具（wayshot + wl-clipboard + notify-send） |
 | `wpsoffice`                   | 应用 | WPS Office（deb 重打包）                         |
 
@@ -80,12 +82,89 @@ nix run github:pomeluce/nixpkgs#ccs
             environment.systemPackages = [
               pkgs.ccline          # 直接用，如同 nixpkgs 原生包
               pkgs.rime-ice
+              pkgs.rime-vientiane
             ];
           })
         ];
       };
     };
 }
+```
+
+#### 在 `fcitx5-rime` 中启用（替换 `rime-data`）
+
+RIME 数据包通过 `fcitx5-rime.override { rimeDataPkgs = ...; }` 引入（直接替换默认的 `pkgs.rime-data`）：
+
+```nix
+i18n.inputMethod = {
+  enable = true;
+  type = "fcitx5";
+  fcitx5.addons = [
+    (pkgs.fcitx5-rime.override {
+      rimeDataPkgs = [ pkgs.rime-vientiane ]; # 或 pkgs.rime-ice / .override 定制包
+    })
+  ];
+};
+```
+
+#### `rime-vientiane` 参数化定制（`.override`）
+
+`rime-vientiane` 默认保持纯净上游配置（仅软链挂载 `rime-vientiane-grammar`），可通过 `.override` 按需声明式注入个人习惯：
+
+- `withGrammar ? true` / `grammar ? rime-vientiane-grammar`：是否内置 `wanxiang-lts-zh-hans.gram` 软链
+- `inputScheme ? null`：输入方案（如 `"flypy"`、`"zrm"`、`"mspy"` 等，自动生成 `wanxiang_algebra` patch）
+- `fuzzyPinyin ? [ ]`：模糊音列表（如 `[ "nl" "en_eng" "z_zh" ]`）
+- `switches ? { }`：按开关名精准覆盖 `reset` / `states`（不破坏上游 `switches` 结构）
+- `defaultPatch ? { }` / `schemaPatch ? { }`：透传写入 `default.custom.yaml` / `wanxiang.custom.yaml` 的 `patch:`
+- `extraFiles ? { }`：额外写入 `$out/share/rime-data/` 的静态文件或字符串
+
+```nix
+(pkgs.rime-vientiane.override {
+  inputScheme = "flypy";
+  switches = {
+    ascii_mode = { states = [ "中" "Ａ" ]; reset = 1; };
+    emoji = { states = [ "💀" "😄" ]; reset = 1; };
+  };
+  defaultPatch = {
+    "ascii_composer/switch_key/Shift_L" = "clear";
+  };
+  schemaPatch = {
+    "super_tips/tips_key" = "semicolon";
+  };
+})
+```
+
+#### `rime-ice` 参数化定制（`.override`）
+
+`rime-ice` 默认同样保持纯净上游配置，可通过 `.override` 按需声明式生成 `default.custom.yaml` 与各 `<schema>.custom.yaml`：
+
+- `schemas ? null`：启用方案列表（如 `[ "double_pinyin_flypy" ]`，自动生成 `schema_list`）
+- `defaultPatch ? { }`：透传写入 `default.custom.yaml` 的 `patch:`
+- `schemaSwitches ? { }`：按方案名与开关名精准覆盖 `reset` / `states`（如 `{ double_pinyin_flypy.ascii_mode.reset = 1; }`）
+- `schemaPatches ? { }`：按方案名透传写入 `<schema>.custom.yaml` 的 `patch:`
+- `extraFiles ? { }`：额外写入 `$out/share/rime-data/` 的静态文件或字符串
+
+> 上游 `rime-ice` 已内置 `select_first_character` / `select_last_character`、`Tab` / `Alt+←→`、`Control+Shift+3/4`、小键盘映射、`emoji.reset = 1` 以及 `save_options` 中的 `search_single_char`，下游只需配置与上游的差异项：
+
+```nix
+(pkgs.rime-ice.override {
+  schemas = [ "double_pinyin_flypy" ];
+  schemaSwitches.double_pinyin_flypy = {
+    ascii_mode.reset = 1;
+    ascii_punct.reset = 1;
+    full_shape.reset = 0;
+  };
+  defaultPatch = {
+    "switcher/hotkeys" = [ "Control+F4" "Control+grave" "Control+Shift+grave" ];
+    "ascii_composer/switch_key/Shift_L" = "clear";
+    "key_binder/bindings/+" = [
+      { when = "paging"; accept = "comma"; send = "Page_Up"; }
+      { when = "has_menu"; accept = "period"; send = "Page_Down"; }
+      { when = "always"; accept = "Control+comma"; toggle = "full_shape"; }
+      { when = "always"; accept = "Control+period"; toggle = "ascii_punct"; }
+    ];
+  };
+})
 ```
 
 ### 方式三：本地开发
@@ -104,12 +183,13 @@ nixpkgs/
 ├── update.sh          # 自动更新脚本
 ├── pkgs/
 │   ├── default.nix    # 包集定义，接受 { pkgs, ... }
-│   ├── apple-font/    # 苹果字体四件套
-│   ├── ccline/        # CCometixLine
-│   ├── elegant-theme/ # GRUB2 主题
-│   ├── rime-ice/      # 雾凇拼音
-│   ├── scripts/       # Nushell 脚本工具
-│   └── wpsoffice/     # WPS Office
+│   ├── apple-font/     # 苹果字体四件套
+│   ├── ccline/         # CCometixLine
+│   ├── elegant-theme/  # GRUB2 主题
+│   ├── rime-ice/       # 雾凇拼音
+│   ├── rime-vientiane/ # 万象拼音（Base + LTS 语法模型）
+│   ├── scripts/        # Nushell 脚本工具
+│   └── wpsoffice/      # WPS Office
 └── LICENSE
 ```
 
@@ -148,14 +228,16 @@ nix shell nixpkgs#nix-update
 
 ### 更新策略概览
 
-| 包名                 | 更新源                              | 自动化                                        |
-| -------------------- | ----------------------------------- | --------------------------------------------- |
-| `ccline`             | GitHub Release                      | ✅ `nix-update --flake`                       |
-| `rime-ice`           | Git main branch                     | ✅ `nix-update --flake --version=branch=main` |
-| `elegant-theme`      | Git main branch                     | ✅ `nix-update --flake --version=branch=main` |
-| `apple-font-*`       | GitHub Release（版本在 asset 名中） | ❌ 手动                                       |
-| `wpsoffice`          | WPS CDN（无公开 API）               | ❌ 手动                                       |
-| `ccs` / `screenshot` | 本地脚本                            | — 无需更新                                    |
+| 包名                     | 更新源                              | 自动化                                                             |
+| ------------------------ | ----------------------------------- | ------------------------------------------------------------------ |
+| `ccline`                 | GitHub Release                      | ✅ `nix-update --flake`                                            |
+| `rime-ice`               | Git main branch                     | ✅ `nix-update --flake --version=branch=main`                      |
+| `rime-vientiane`         | GitHub Release                      | ✅ `nix-update --flake --version-regex '^v([0-9]+\.[0-9]+\.[0-9]+)$'` |
+| `rime-vientiane-grammar` | GitHub LTS Asset Digest             | ✅ `./update.sh rime-vientiane-grammar`                            |
+| `elegant-theme`          | Git main branch                     | ✅ `nix-update --flake --version=branch=main`                      |
+| `apple-font-*`           | GitHub Release（版本在 asset 名中） | ❌ 手动                                                            |
+| `wpsoffice`              | WPS CDN（无公开 API）               | ❌ 手动                                                            |
+| `ccs` / `screenshot`     | 本地脚本                            | — 无需更新                                                         |
 
 ### 手动更新字体包
 
@@ -242,12 +324,14 @@ NIXPKGS_ALLOW_UNFREE=1 nix flake check --impure
 
 # === 阶段 2: 构建 ===
 # 逐个构建包（首次或 hash 变更时需要下载依赖，耗时较长）
-nix build '.#ccline'           # Rust 包，有 cargoHash
-nix build '.#elegant-theme'    # GRUB 主题
-nix build '.#rime-ice'         # RIME 数据包
-nix build '.#wpsoffice'        # deb 重打包（需 --impure）
-nix build '.#screenshot'       # Nushell 脚本
-nix build '.#ccs'              # Nushell 脚本
+nix build '.#ccline'                 # Rust 包，有 cargoHash
+nix build '.#elegant-theme'          # GRUB 主题
+nix build '.#rime-ice'               # RIME 雾凇拼音数据包
+nix build '.#rime-vientiane-grammar' # 万象拼音 LTS 语法模型
+nix build '.#rime-vientiane'         # RIME 万象拼音数据包
+nix build '.#wpsoffice'              # deb 重打包（需 --impure）
+nix build '.#screenshot'             # Nushell 脚本
+nix build '.#ccs'                    # Nushell 脚本
 
 # === 阶段 3: 功能验证 ===
 # 手动验证 CLI 功能：
@@ -256,8 +340,8 @@ nix run '.#ccs' use-model                 # 检查模型切换
 nix run '.#screenshot' -- --help           # 检查截图帮助
 
 # RIME 数据包验证安装内容：
-nix build '.#rime-ice' --print-out-paths
 ls "$(nix build '.#rime-ice' --print-out-paths --no-link)"/share/rime-data/
+ls -la "$(nix build '.#rime-vientiane' --print-out-paths --no-link)"/share/rime-data/
 
 # GRUB 主题验证主题文件：
 nix build '.#elegant-theme' --print-out-paths
@@ -279,6 +363,12 @@ nix store gc              # 实际清理
 
 - 字体文件较大（数百 MB），构建和下载耗时较长
 - 只需检查文件是否正确安装到 `share/fonts/`
+
+**RIME 数据包（`rime-ice` / `rime-vientiane`）：**
+
+- 默认保持纯净上游配置，建议在下游通过 `.override` 传入个人习惯（生成的 `*.custom.yaml` 在构建期写出）
+- 在 `fcitx5-rime` 中通过 `rimeDataPkgs` 直接替代默认 `pkgs.rime-data` 使用，避免全局 `default.yaml` 冲突
+- `rime-vientiane` 通过软链挂载独立包 `rime-vientiane-grammar`（约 366 MB），调整 `.override` 参数或升级方案版本时不会重复下载语法模型
 
 **WPS Office：**
 

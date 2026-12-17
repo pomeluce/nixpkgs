@@ -144,12 +144,93 @@ run_nix_update() {
 # -----------------------------------------------------------
 update_github_release() {
   local pkg="$1"
+  shift
+  local extra_flags=("$@")
   cyan ">>> 检查 $pkg (GitHub Release)..."
   if $CHECK_ONLY; then
     refresh_flake_root
-    nix-update --flake "$pkg" --build 2>&1 | tail -3 || true
+    nix-update --flake "${extra_flags[@]}" "$pkg" --build 2>&1 | tail -3 || true
   else
-    run_nix_update "$pkg"
+    run_nix_update "$pkg" "${extra_flags[@]}"
+  fi
+}
+
+# -----------------------------------------------------------
+# 分类 1b: 通过 Release Asset 摘要同步 LTS 滚动语法模型
+# -----------------------------------------------------------
+update_rime_vientiane_grammar() {
+  local grammar_nix="pkgs/rime-vientiane/grammar.nix"
+  local assets_url="https://github.com/amzxyz/rime-wanxiang-data/releases/expanded_assets/LTS"
+  cyan ">>> 检查 rime-vientiane-grammar (GitHub LTS Asset Digest)..."
+
+  local metadata
+  if ! metadata=$(curl -sSfL "$assets_url" | python3 -c '
+import base64, re, sys
+
+html = sys.stdin.read()
+for block in re.findall(r"<li\b.*?</li>", html, re.S):
+    if "/releases/download/LTS/wanxiang-lts-zh-hans.gram" not in block:
+        continue
+    digest_m = re.search(r"sha256:([0-9a-f]{64})", block)
+    date_m = re.search(r"datetime=\"([0-9]{4}-[0-9]{2}-[0-9]{2})T", block)
+    if not digest_m or not date_m:
+        sys.stderr.write("error: failed to parse digest or date from LTS asset entry\n")
+        sys.exit(1)
+    sri = "sha256-" + base64.b64encode(bytes.fromhex(digest_m.group(1))).decode()
+    print(f"{date_m.group(1)}|{sri}")
+    sys.exit(0)
+
+sys.stderr.write("error: wanxiang-lts-zh-hans.gram not found in LTS assets\n")
+sys.exit(1)
+'); then
+    yellow "  rime-vientiane-grammar 检查失败，跳过"
+    return 1
+  fi
+
+  local new_ver new_hash old_ver old_hash
+  new_ver="${metadata%%|*}"
+  new_hash="${metadata#*|}"
+  old_ver=$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$grammar_nix" | head -1)
+  old_hash=$(sed -nE 's/^[[:space:]]*hash[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$grammar_nix" | head -1)
+
+  if [[ -z "$old_ver" || -z "$old_hash" ]]; then
+    yellow "  无法从 ${grammar_nix} 解析当前 version 或 hash，跳过"
+    return 1
+  fi
+
+  if [[ "$new_hash" == "$old_hash" ]]; then
+    echo "  rime-vientiane-grammar 已是最新 (${old_ver})"
+    return 0
+  fi
+
+  if $CHECK_ONLY; then
+    yellow "  rime-vientiane-grammar 有可用更新: ${old_ver} -> ${new_ver}"
+    return 0
+  fi
+
+  python3 - "$grammar_nix" "$new_ver" "$new_hash" <<'PYEOF'
+import re, sys
+
+path, new_ver, new_hash = sys.argv[1:4]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read()
+
+content, n1 = re.subn(r'(version\s*=\s*)"[^"]+"', rf'\g<1>"{new_ver}"', content, count=1)
+content, n2 = re.subn(r'(hash\s*=\s*)"[^"]+"', rf'\g<1>"{new_hash}"', content, count=1)
+if n1 != 1 or n2 != 1:
+    sys.stderr.write("error: failed to update version or hash in grammar.nix\n")
+    sys.exit(1)
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(content)
+PYEOF
+
+  green "  updated rime-vientiane-grammar: ${old_ver} -> ${new_ver}"
+
+  if $AUTO_COMMIT; then
+    git add "$grammar_nix"
+    git commit -m "chore(rime-vientiane-grammar): update ${old_ver} → ${new_ver}"
+    green "  committed: chore(rime-vientiane-grammar): update ${old_ver} → ${new_ver}"
   fi
 }
 
@@ -196,6 +277,14 @@ fi
 
 if [[ -z "$TARGET" ]] || [[ "$TARGET" == "elegant-theme" ]]; then
   update_git_branch "elegant-theme" "main"
+fi
+
+if [[ -z "$TARGET" ]] || [[ "$TARGET" == "rime-vientiane" ]]; then
+  update_github_release "rime-vientiane" --version-regex '^v([0-9]+\.[0-9]+\.[0-9]+)$'
+fi
+
+if [[ -z "$TARGET" ]] || [[ "$TARGET" == "rime-vientiane-grammar" ]]; then
+  update_rime_vientiane_grammar
 fi
 
 # --- 需手动更新的包 ---

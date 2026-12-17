@@ -39,6 +39,7 @@ jobs:
           declare -A map=(
             [ccline]="ccline"
             [rime-ice]="rime-ice"
+            [rime-vientiane]="rime-vientiane-grammar rime-vientiane"
             [elegant-theme]="elegant-theme"
             [apple-font]="apple-font-pingfang apple-font-pingfang-relaxed apple-font-pingfang-ui apple-font-pingfang-emoji"
             [scripts]="ccs screenshot"

@@ -1,4 +1,7 @@
 { pkgs, ... }:
+let
+  rime-vientiane-grammar = pkgs.callPackage ./rime-vientiane/grammar.nix { };
+in
 {
   apple-font-pingfang = pkgs.callPackage ./apple-font/ttf-pingfang.nix { };
   apple-font-pingfang-relaxed = pkgs.callPackage ./apple-font/ttf-pingfang-relaxed.nix { };
@@ -8,6 +11,10 @@
   ccs = pkgs.callPackage ./scripts/ccs { };
   elegant-theme = pkgs.callPackage ./elegant-theme { };
   rime-ice = pkgs.callPackage ./rime-ice { };
+  rime-vientiane = pkgs.callPackage ./rime-vientiane {
+    grammar = rime-vientiane-grammar;
+  };
+  inherit rime-vientiane-grammar;
   screenshot = pkgs.callPackage ./scripts/screenshot { };
   wpsoffice = pkgs.libsForQt5.callPackage ./wpsoffice { };
 }
