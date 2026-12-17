@@ -6,6 +6,7 @@
   makeWrapper,
   # CLI tools used by launcher scripts and runtime helpers
   coreutils,
+  diffutils,
   gawk,
   gnugrep,
   gnused,
@@ -24,6 +25,7 @@
   libtool,
   libusb1,
   libva,
+  libxcursor,
   libxdamage,
   libxkbcommon,
   libxscrnsaver,
@@ -40,8 +42,12 @@
   dbus,
   libpulseaudio,
   pango,
+  # Compatibility fonts for SimSun/SimHei (宋体/黑体)
+  noto-fonts-cjk-sans,
+  noto-fonts-cjk-serif,
   # Customization knobs (aligned with AUR wps-office-365 PKGBUILD & comments)
   withCloudService ? true,
+  withCompatFonts ? true,
   disableForceLogin ? true,
   forceXcb ? true,
   appComponentMode ? null,
@@ -51,6 +57,11 @@ let
   sourceInfo =
     sources.${stdenv.hostPlatform.system}
       or (throw "wpsoffice: unsupported system ${stdenv.hostPlatform.system}");
+
+  wpsSymbolFonts = fetchurl {
+    url = "https://github.com/ferion11/ttf-wps-fonts/archive/refs/tags/v1.0.tar.gz";
+    hash = "sha256-9xRTyUVugriOC+k9iGSfjBVcyOHD7kYu2hfbOkwfWUk=";
+  };
 
   validComponentModes = [
     "prome_independ"
@@ -79,19 +90,144 @@ let
       (lib.optionalString forceXcb ''
         unset WAYLAND_DISPLAY
         export QT_QPA_PLATFORM=xcb
+        if [[ -z "''${XCURSOR_PATH:-}" ]]; then
+          export XCURSOR_PATH="$HOME/.icons:$HOME/.local/share/icons:$HOME/.nix-profile/share/icons:/etc/profiles/per-user/''${USER:-}/share/icons:/run/current-system/sw/share/icons"
+        fi
       '')
       ''
         if [[ "''${XMODIFIERS:-}" == "@im=fcitx" || "''${QT_IM_MODULE:-}" == "fcitx5" ]]; then
           export QT_IM_MODULE=fcitx
         fi
+      ''
+      (lib.optionalString (!withCompatFonts) ''
         if [[ -f "$HOME/.config/Kingsoft/fonts/fonts.conf" ]]; then
           export FONTCONFIG_FILE="$HOME/.config/Kingsoft/fonts/fonts.conf"
         fi
-      ''
+      '')
       (lib.optionalString disableForceLogin ''
-        if [[ -w "$HOME/.config/Kingsoft/Office.conf" ]]; then
-          ${gnused}/bin/sed -i 's/enableForceLogin=true/enableForceLogin=false/' "$HOME/.config/Kingsoft/Office.conf"
-        fi
+        _wps_ensure_ini_entries() {
+          local file="$1"
+          local section="$2"
+          shift 2
+
+          [[ -L "$file" ]] && return 0
+
+          if [[ ! -e "$file" ]]; then
+            ${coreutils}/bin/printf '[%s]\n' "$section" > "$file"
+            ${coreutils}/bin/printf '%s\n' "$@" >> "$file"
+            return 0
+          fi
+
+          [[ -w "$file" ]] || return 0
+
+          local desired=""
+          local item
+          for item in "$@"; do
+            desired+="$item"$'\n'
+          done
+
+          local tmp
+          tmp="$(${coreutils}/bin/mktemp "$(${coreutils}/bin/dirname "$file")/.wps-conf.XXXXXX")" || return 0
+
+          if WPS_SECTION="[$section]" WPS_DESIRED="$desired" ${gawk}/bin/awk '
+            BEGIN {
+              n = split(ENVIRON["WPS_DESIRED"], raw, "\n")
+              count = 0
+              for (i = 1; i <= n; i++) {
+                if (raw[i] == "") continue
+                eq = index(raw[i], "=")
+                k = substr(raw[i], 1, eq - 1)
+                v = substr(raw[i], eq + 1)
+                count++
+                keys[count] = k
+                vals[k] = v
+              }
+              in_sec = 0
+              found_sec = 0
+            }
+            function emit_missing(   i, k) {
+              for (i = 1; i <= count; i++) {
+                k = keys[i]
+                if (!seen[k]) {
+                  print k "=" vals[k]
+                  seen[k] = 1
+                }
+              }
+            }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^\[.*\]$/) {
+                if (in_sec) {
+                  emit_missing()
+                  in_sec = 0
+                }
+                if (line == ENVIRON["WPS_SECTION"]) {
+                  in_sec = 1
+                  found_sec = 1
+                }
+                print $0
+                next
+              }
+              if (in_sec) {
+                eq = index(line, "=")
+                if (eq > 0) {
+                  k = substr(line, 1, eq - 1)
+                  if (k in vals) {
+                    if (!seen[k]) {
+                      print k "=" vals[k]
+                      seen[k] = 1
+                    }
+                    next
+                  }
+                }
+              }
+              print $0
+            }
+            END {
+              if (in_sec) {
+                emit_missing()
+              } else if (!found_sec) {
+                if (NR > 0) print ""
+                print ENVIRON["WPS_SECTION"]
+                emit_missing()
+              }
+            }
+          ' "$file" > "$tmp"; then
+            if ! ${diffutils}/bin/cmp -s "$file" "$tmp"; then
+              ${coreutils}/bin/chmod --reference="$file" "$tmp" 2>/dev/null || true
+              ${coreutils}/bin/mv -f "$tmp" "$file"
+            else
+              ${coreutils}/bin/rm -f "$tmp"
+            fi
+          else
+            ${coreutils}/bin/rm -f "$tmp"
+          fi
+        }
+
+        _wps_disable_force_login() {
+          [[ -n "''${HOME:-}" ]] || return 0
+          local conf_dir="$HOME/.config/Kingsoft"
+          ${coreutils}/bin/mkdir -p "$conf_dir" 2>/dev/null || return 0
+
+          _wps_ensure_ini_entries "$conf_dir/Office.conf" "6.0" \
+            'plugins\officespace\flogin\enableForceLogin=false' \
+            'plugins\officespace\flogin\enableForceLoginForFirstInstallDevice=false' \
+            'plugins\officespace\flogin\enableForceLoginForHasInstallDevice=false' \
+            'plugins\officespace\flogin\enableForceLoginFori18n2c=false' \
+            'plugins\officespace\flogin\enableSkipForceLogin=true'
+
+          _wps_ensure_ini_entries "$conf_dir/WPSCloud.conf" "userinfo" \
+            'forceLoginState=false'
+        }
+
+        _wps_disable_force_login || true
+        (
+          ${coreutils}/bin/sleep 3
+          _wps_disable_force_login || true
+          ${coreutils}/bin/sleep 7
+          _wps_disable_force_login || true
+        ) </dev/null >/dev/null 2>&1 &
       '')
     ]
   );
@@ -125,6 +261,7 @@ stdenv.mkDerivation {
     libtool
     libusb1
     libva
+    libxcursor
     libxdamage
     libxkbcommon
     libxscrnsaver
@@ -142,6 +279,7 @@ stdenv.mkDerivation {
     cups
     dbus
     libpulseaudio
+    libxcursor
     pango
   ];
 
@@ -191,6 +329,63 @@ stdenv.mkDerivation {
       chmod -x "$prefix/office6/wpscloudsvr"
     ''}
 
+    ${lib.optionalString withCompatFonts ''
+      # Bundle WPS symbol fonts (Symbol, Wingdings 1/2/3, Webdings, MT Extra)
+      # and register 宋体/SimSun & 黑体/SimHei compatibility aliases via fontconfig
+      mkdir -p "$prefix/fonts/symbols" "$prefix/fonts/cjk-serif" "$prefix/fonts/cjk-sans" "$prefix/fontconfig"
+      tar -xf "${wpsSymbolFonts}" --strip-components=1 -C "$prefix/fonts/symbols" \
+        ttf-wps-fonts-1.0/mtextra.ttf \
+        ttf-wps-fonts-1.0/symbol.ttf \
+        ttf-wps-fonts-1.0/webdings.ttf \
+        ttf-wps-fonts-1.0/wingding.ttf \
+        ttf-wps-fonts-1.0/wingdng2.ttf \
+        ttf-wps-fonts-1.0/wingdng3.ttf
+      (
+        shopt -s failglob
+        # Exclude NotoSansMonoCJK* so 黑体/SimHei maps to proportional Noto Sans CJK SC
+        ln -s "${noto-fonts-cjk-serif}"/share/fonts/opentype/noto-cjk/* "$prefix/fonts/cjk-serif/"
+        ln -s "${noto-fonts-cjk-sans}"/share/fonts/opentype/noto-cjk/NotoSansCJK* "$prefix/fonts/cjk-sans/"
+      )
+
+      cat > "$prefix/fontconfig/fonts.conf" <<EOF
+      <?xml version="1.0"?>
+      <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+      <fontconfig>
+        <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+        <include ignore_missing="yes">~/.config/Kingsoft/fonts/fonts.conf</include>
+
+        <dir>$prefix/fonts</dir>
+
+        <match target="scan">
+          <test name="file" compare="contains">
+            <string>$prefix/fonts/cjk-serif/</string>
+          </test>
+          <test name="family">
+            <string>Noto Serif CJK SC</string>
+          </test>
+          <edit name="family" mode="append">
+            <string>SimSun</string>
+            <string>宋体</string>
+            <string>NSimSun</string>
+            <string>新宋体</string>
+          </edit>
+        </match>
+        <match target="scan">
+          <test name="file" compare="contains">
+            <string>$prefix/fonts/cjk-sans/</string>
+          </test>
+          <test name="family">
+            <string>Noto Sans CJK SC</string>
+          </test>
+          <edit name="family" mode="append">
+            <string>SimHei</string>
+            <string>黑体</string>
+          </edit>
+        </match>
+      </fontconfig>
+      EOF
+    ''}
+
     # Patch hardcoded installation paths in launcher scripts and OA helper
     for bin in wps wpp et wpspdf; do
       substituteInPlace "$out/bin/$bin" \
@@ -213,9 +408,14 @@ stdenv.mkDerivation {
             $'currentMode="${appComponentMode}"\n\tif [ -z "$currentMode" ]; then'
       ''}
 
-      wrapProgram "$out/bin/$bin" \
-        --suffix PATH : "${wrapperBinPath}" \
+      wrapArgs=(
+        --suffix PATH : "${wrapperBinPath}"
         --run ${lib.escapeShellArg wrapperPreRun}
+      )
+      ${lib.optionalString withCompatFonts ''
+        wrapArgs+=(--set FONTCONFIG_FILE "$prefix/fontconfig/fonts.conf")
+      ''}
+      wrapProgram "$out/bin/$bin" "''${wrapArgs[@]}"
     done
 
     if [[ -f "$prefix/office6/oa/wpsoaassist.sh" ]]; then
@@ -229,11 +429,11 @@ stdenv.mkDerivation {
         --replace-quiet "/usr/bin/" "$out/bin/" \
         --replace-quiet "/opt/kingsoft/wps-office" "$prefix"
     done
-    ${lib.optionalString forceXcb ''
+    ${lib.optionalString (forceXcb || withCompatFonts) ''
       if [[ -f "$out/share/applications/wps-office-diagnostictool.desktop" ]]; then
         substituteInPlace "$out/share/applications/wps-office-diagnostictool.desktop" \
           --replace-fail "Exec=$prefix/office6/wpsdiagnostictool" \
-          "Exec=${coreutils}/bin/env -u WAYLAND_DISPLAY QT_QPA_PLATFORM=xcb $prefix/office6/wpsdiagnostictool"
+          "Exec=${coreutils}/bin/env ${lib.optionalString forceXcb "-u WAYLAND_DISPLAY QT_QPA_PLATFORM=xcb "}${lib.optionalString withCompatFonts "FONTCONFIG_FILE=$prefix/fontconfig/fonts.conf "}$prefix/office6/wpsdiagnostictool"
       fi
     ''}
     sed -i 's|Categories=.*|&Office;|' \
@@ -243,8 +443,21 @@ stdenv.mkDerivation {
   '';
 
   preFixup = ''
-    # dlopen dependency for embedded CEF
-    patchelf --add-needed libudev.so.1 "$out/opt/kingsoft/wps-office/office6/addons/cef/libcef.so"
+    # dlopen dependencies for embedded CEF and X11 cursor theme support (QXcbCursor / CEF / SDL2)
+    patchelf --add-needed libudev.so.1 --add-needed libXcursor.so.1 \
+      "$out/opt/kingsoft/wps-office/office6/addons/cef/libcef.so"
+
+    for cursorLib in \
+      "$out/opt/kingsoft/wps-office/office6/libQt5XcbQpaKso.so.5" \
+      "$out/opt/kingsoft/wps-office/office6/nplibs/libQt5XcbQpaKso.so.5" \
+      "$out/opt/kingsoft/wps-office/office6/libSDL2-2.0.so.0"
+    do
+      if [[ -e "$cursorLib" ]]; then
+        target="$(readlink -f "$cursorLib")"
+        chmod u+w "$target"
+        patchelf --add-needed libXcursor.so.1 "$target"
+      fi
+    done
 
     # libmysqlclient dependency for libFontWatermark.so
     patchelf --replace-needed libmysqlclient.so.18 libmysqlclient.so \

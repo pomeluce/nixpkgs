@@ -172,8 +172,9 @@ i18n.inputMethod = {
 `wpsoffice` 打包自 WPS Office 365 Linux 官方 `.deb`（支持 `x86_64-linux` / `aarch64-linux`），结合 AUR `wps-office-365` 与 Nixpkgs `wpsoffice-cn` 的最佳实践，通过 `autoPatchelfHook` 与 `makeWrapper` 封装，支持以下 `.override` 参数：
 
 - `withCloudService ? true`：是否启用 `wpscloudsvr` 云服务后台进程；设为 `false` 将在构建期移除其可执行权限（对应 AUR 置顶说明 `chmod -x wpscloudsvr`）
-- `disableForceLogin ? true`：启动前若 `~/.config/Kingsoft/Office.conf` 可写，自动将 `enableForceLogin=true` 改为 `false`
-- `forceXcb ? true`：强制使用 `QT_QPA_PLATFORM=xcb` 并取消 `WAYLAND_DISPLAY`（WPS 内置 Qt5 仅含 XCB/Skia 插件，Wayland 桌面建议保持默认）
+- `withCompatFonts ? true`：内置 WPS 符号字体（`Symbol` / `Wingdings` / `Wingdings 2` / `Wingdings 3` / `Webdings` / `MT Extra`）并通过独立 fontconfig 将 `宋体`/`SimSun`、`黑体`/`SimHei` 兼容映射到 Noto CJK 字体，消除缺失字体提示（同时继承系统与 `~/.config/Kingsoft/fonts/fonts.conf` 配置）
+- `disableForceLogin ? true`：启动前及启动后自动将 `~/.config/Kingsoft/Office.conf` 的强制登录项与 `~/.config/Kingsoft/WPSCloud.conf` 的 `forceLoginState` 置为关闭，支持未登录状态下正常编辑
+- `forceXcb ? true`：强制使用 `QT_QPA_PLATFORM=xcb` 并取消 `WAYLAND_DISPLAY`（WPS 内置 Qt5 仅含 XCB/Skia 插件，Wayland 桌面建议保持默认；已补齐 `libXcursor.so.1` 动态依赖以跟随系统鼠标主题）
 - `appComponentMode ? null`：可选 `"prome_independ"`（独立组件窗口）或 `"prome_fushion"`（整合模式）；默认 `null` 遵循 `~/.config/Kingsoft/Office.conf`（已修复上游启动脚本解析 `[6.0]` 段落的 `awk` 缺陷）
 
 ```nix
