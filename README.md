@@ -17,7 +17,7 @@
 | `rime-vientiane`              | 数据 | RIME 万象拼音 Base 输入方案（支持 `.override`）  |
 | `rime-vientiane-grammar`      | 数据 | RIME 万象拼音简体中文 LTS 语法模型               |
 | `screenshot`                  | CLI  | 截图工具（wayshot + wl-clipboard + notify-send） |
-| `wpsoffice`                   | 应用 | WPS Office（deb 重打包）                         |
+| `wpsoffice`                   | 应用 | WPS Office 365（deb 重打包，支持 `.override`）   |
 
 ## 使用方式
 
@@ -167,6 +167,22 @@ i18n.inputMethod = {
 })
 ```
 
+#### `wpsoffice` 参数化定制（`.override`）
+
+`wpsoffice` 打包自 WPS Office 365 Linux 官方 `.deb`（支持 `x86_64-linux` / `aarch64-linux`），结合 AUR `wps-office-365` 与 Nixpkgs `wpsoffice-cn` 的最佳实践，通过 `autoPatchelfHook` 与 `makeWrapper` 封装，支持以下 `.override` 参数：
+
+- `withCloudService ? true`：是否启用 `wpscloudsvr` 云服务后台进程；设为 `false` 将在构建期移除其可执行权限（对应 AUR 置顶说明 `chmod -x wpscloudsvr`）
+- `disableForceLogin ? true`：启动前若 `~/.config/Kingsoft/Office.conf` 可写，自动将 `enableForceLogin=true` 改为 `false`
+- `forceXcb ? true`：强制使用 `QT_QPA_PLATFORM=xcb` 并取消 `WAYLAND_DISPLAY`（WPS 内置 Qt5 仅含 XCB/Skia 插件，Wayland 桌面建议保持默认）
+- `appComponentMode ? null`：可选 `"prome_independ"`（独立组件窗口）或 `"prome_fushion"`（整合模式）；默认 `null` 遵循 `~/.config/Kingsoft/Office.conf`（已修复上游启动脚本解析 `[6.0]` 段落的 `awk` 缺陷）
+
+```nix
+(pkgs.wpsoffice.override {
+  withCloudService = false;
+  appComponentMode = "prome_independ";
+})
+```
+
 ### 方式三：本地开发
 
 ```nix
@@ -236,7 +252,7 @@ nix shell nixpkgs#nix-update
 | `rime-vientiane-grammar` | GitHub LTS Asset Digest             | ✅ `./update.sh rime-vientiane-grammar`                            |
 | `elegant-theme`          | Git main branch                     | ✅ `nix-update --flake --version=branch=main`                      |
 | `apple-font-*`           | GitHub Release（版本在 asset 名中） | ❌ 手动                                                            |
-| `wpsoffice`              | WPS CDN（无公开 API）               | ❌ 手动                                                            |
+| `wpsoffice`              | WPS 365 Linux 下载策略 API          | ✅ `./update.sh wpsoffice`                                         |
 | `ccs` / `screenshot`     | 本地脚本                            | — 无需更新                                                         |
 
 ### 手动更新字体包
@@ -254,13 +270,17 @@ nix-build -A apple-font-pingfang 2>&1 | grep 'got:'
 nix flake prefetch --json 2>&1
 ```
 
-### 手动更新 WPS Office
+### 更新 WPS Office 365
 
 ```sh
-# 1. 到 https://365.wps.cn 确认最新版本号
-# 2. 修改 pkgs/wpsoffice/default.nix 中的 version
-# 3. 将 hash 改为空字符串 "" 并运行构建获取新 hash
-nix build --impure '.#wpsoffice' 2>&1 | grep 'got:'
+# 仅检查上游 WPS 365 是否有新版本（不下载 deb）
+./update.sh --check wpsoffice
+
+# 自动拉取最新 URL 与 SRI hash 并更新 pkgs/wpsoffice/sources.nix
+./update.sh wpsoffice
+
+# 本地构建验证（unfree 许可证）
+NIXPKGS_ALLOW_UNFREE=1 nix build --impure '.#wpsoffice' --no-link
 ```
 
 ## GitHub Actions 自动更新
@@ -372,5 +392,7 @@ nix store gc              # 实际清理
 
 **WPS Office：**
 
-- 上游 deb 包结构可能变化，注意 `installPhase` 中的路径修正 sed 是否仍然有效
-- 构建需设置 `NIXPKGS_ALLOW_UNFREE=1`
+- 打包参考 AUR `wps-office-365` 与 Nixpkgs `wpsoffice-cn`，已剔除过时内置动态库（`libjpeg`/`libstdc++`/`libgcc_s`/`libdbus-1`/`libodbc*`/`libbz2`/`libpeony*`），无需全局注入 `LD_LIBRARY_PATH`
+- 启动脚本已自动兼容 fcitx/fcitx5（`QT_IM_MODULE=fcitx`）、自定义 `~/.config/Kingsoft/fonts/fonts.conf`、只读 `Office.conf` 以及 `[6.0]` 配置解析容错
+- 若从旧版 `12.8.x` 升级后出现无法启动或强制登录提示，可先清理 `~/.config/Kingsoft/` 后重试，或在 `.override` 中设置 `appComponentMode = "prome_independ"`
+- 构建需设置 `NIXPKGS_ALLOW_UNFREE=1`（CI 中会跳过 unfree 包构建，需本地验证）

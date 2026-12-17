@@ -16,5 +16,5 @@ in
   };
   inherit rime-vientiane-grammar;
   screenshot = pkgs.callPackage ./scripts/screenshot { };
-  wpsoffice = pkgs.libsForQt5.callPackage ./wpsoffice { };
+  wpsoffice = pkgs.callPackage ./wpsoffice { };
 }

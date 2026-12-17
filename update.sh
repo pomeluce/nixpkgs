@@ -235,6 +235,116 @@ PYEOF
 }
 
 # -----------------------------------------------------------
+# 分类 1c: 通过 WPS 365 官方下载策略 API 同步 wpsoffice
+# -----------------------------------------------------------
+update_wpsoffice() {
+  local sources_nix="pkgs/wpsoffice/sources.nix"
+  local api_url="https://plus.wps.cn/ops/opsd/api/v1/policy?window_key=wps365_download_pc_muti"
+  cyan ">>> 检查 wpsoffice (WPS 365 Linux API)..."
+
+  local metadata
+  if ! metadata=$(curl -sSfL --connect-timeout 15 --max-time 60 "$api_url" | python3 -c '
+import json, re, sys
+
+data = json.load(sys.stdin)
+x64_url = arm64_url = ""
+for item in data.get("data", []):
+    if item.get("key") != "downloadcontent":
+        continue
+    for entry in json.loads(item["value"]):
+        if entry.get("downloadtype") != "linuxintegrate":
+            continue
+        for link in entry.get("links", []):
+            arch = link.get("arch")
+            pkgs = link.get("packageList") or []
+            deb_pkg = next(
+                (p for p in pkgs if p.get("type") == "deb" or str(p.get("link", "")).endswith(".deb")),
+                None,
+            )
+            if not deb_pkg:
+                continue
+            url = deb_pkg.get("link", "")
+            if arch == "X64":
+                x64_url = url
+            elif arch == "ARM64":
+                arm64_url = url
+
+if not x64_url or not arm64_url:
+    sys.stderr.write("error: failed to locate X64/ARM64 deb URLs in WPS 365 API response\n")
+    sys.exit(1)
+
+m_x64 = re.search(r"wps-office_(\d+\.\d+\.\d+\.\d+)\.", x64_url)
+m_arm = re.search(r"wps-office_(\d+\.\d+\.\d+\.\d+)\.", arm64_url)
+if not m_x64 or not m_arm or m_x64.group(1) != m_arm.group(1):
+    sys.stderr.write(f"error: failed to parse matching version from {x64_url} / {arm64_url}\n")
+    sys.exit(1)
+
+print(f"{m_x64.group(1)}|{x64_url}|{arm64_url}")
+'); then
+    yellow "  wpsoffice 检查失败，跳过"
+    return 1
+  fi
+
+  local new_ver rest new_x64_url new_arm64_url old_ver old_x64_url old_arm64_url
+  new_ver="${metadata%%|*}"
+  rest="${metadata#*|}"
+  new_x64_url="${rest%%|*}"
+  new_arm64_url="${rest#*|}"
+
+  old_ver=$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$sources_nix" | head -1)
+  old_x64_url=$(sed -nE '/x86_64-linux/,/\};/s/^[[:space:]]*url[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$sources_nix" | head -1)
+  old_arm64_url=$(sed -nE '/aarch64-linux/,/\};/s/^[[:space:]]*url[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$sources_nix" | head -1)
+
+  if [[ -z "$old_ver" || -z "$old_x64_url" || -z "$old_arm64_url" ]]; then
+    yellow "  无法从 ${sources_nix} 解析当前 version 或 url，跳过"
+    return 1
+  fi
+
+  if [[ "$new_ver" == "$old_ver" && "$new_x64_url" == "$old_x64_url" && "$new_arm64_url" == "$old_arm64_url" ]]; then
+    echo "  wpsoffice 已是最新 (${old_ver})"
+    return 0
+  fi
+
+  if $CHECK_ONLY; then
+    yellow "  wpsoffice 有可用更新: ${old_ver} -> ${new_ver}"
+    return 0
+  fi
+
+  local x64_hash arm64_hash
+  if ! x64_hash=$(nix store prefetch-file --json "$new_x64_url" | python3 -c 'import json, sys; print(json.load(sys.stdin)["hash"])'); then
+    yellow "  wpsoffice (x86_64-linux) prefetch 失败，跳过"
+    return 1
+  fi
+  if ! arm64_hash=$(nix store prefetch-file --json "$new_arm64_url" | python3 -c 'import json, sys; print(json.load(sys.stdin)["hash"])'); then
+    yellow "  wpsoffice (aarch64-linux) prefetch 失败，跳过"
+    return 1
+  fi
+
+  cat >"$sources_nix" <<EOF
+# Updated by ./update.sh wpsoffice (source: WPS 365 Linux API)
+{
+  version = "${new_ver}";
+  x86_64-linux = {
+    url = "${new_x64_url}";
+    hash = "${x64_hash}";
+  };
+  aarch64-linux = {
+    url = "${new_arm64_url}";
+    hash = "${arm64_hash}";
+  };
+}
+EOF
+
+  green "  updated wpsoffice: ${old_ver} -> ${new_ver}"
+
+  if $AUTO_COMMIT; then
+    git add "$sources_nix"
+    git commit -m "chore(wpsoffice): update ${old_ver} → ${new_ver}"
+    green "  committed: chore(wpsoffice): update ${old_ver} → ${new_ver}"
+  fi
+}
+
+# -----------------------------------------------------------
 # 分类 2: Git 分支跟踪包（无 release tag）
 # -----------------------------------------------------------
 update_git_branch() {
@@ -287,6 +397,10 @@ if [[ -z "$TARGET" ]] || [[ "$TARGET" == "rime-vientiane-grammar" ]]; then
   update_rime_vientiane_grammar
 fi
 
+if [[ -z "$TARGET" ]] || [[ "$TARGET" == "wpsoffice" ]]; then
+  update_wpsoffice
+fi
+
 # --- 需手动更新的包 ---
 if [[ -z "$TARGET" ]]; then
   echo ""
@@ -298,7 +412,6 @@ if [[ -z "$TARGET" ]]; then
   manual_only "apple-font-pingfang-relaxed" "字体包，版本号嵌入在 release asset 名称中"
   manual_only "apple-font-pingfang-ui" "字体包，版本号嵌入在 release asset 名称中"
   manual_only "apple-font-pingfang-emoji" "字体包，上游发版节奏不规律"
-  manual_only "wpsoffice" "WPS CDN 无公开 API，版本号嵌入 URL 路径"
   manual_only "ccs" "本地脚本，无需更新"
   manual_only "screenshot" "本地脚本，无需更新"
 fi
