@@ -175,7 +175,7 @@ i18n.inputMethod = {
 - `withCompatFonts ? true`：内置 WPS 符号字体（`Symbol` / `Wingdings` / `Wingdings 2` / `Wingdings 3` / `Webdings` / `MT Extra`）并通过独立 fontconfig 将 `宋体`/`SimSun`、`黑体`/`SimHei` 兼容映射到静态版 Noto CJK 字体，同时屏蔽系统 Noto CJK 可变字体及与内置 Qt 5.12 不兼容的 `variable=true` 条目（避免界面与文档字体渲染过细），消除缺失字体提示（同时继承系统与 `~/.config/Kingsoft/fonts/fonts.conf` 配置）
 - `disableForceLogin ? true`：启动前及启动后自动将 `~/.config/Kingsoft/Office.conf` 的强制登录项与 `~/.config/Kingsoft/WPSCloud.conf` 的 `forceLoginState` 置为关闭，支持未登录状态下正常编辑
 - `forceXcb ? true`：强制使用 `QT_QPA_PLATFORM=xcb` 并取消 `WAYLAND_DISPLAY`（WPS 内置 Qt5 仅含 XCB/Skia 插件，Wayland 桌面建议保持默认；已补齐 `libXcursor.so.1` 动态依赖以跟随系统鼠标主题）
-- `appComponentMode ? null`：可选 `"prome_independ"`（独立组件窗口）或 `"prome_fushion"`（整合模式）；默认 `null` 遵循 `~/.config/Kingsoft/Office.conf`（已修复上游启动脚本解析 `[6.0]` 段落的 `awk` 缺陷）
+- `appComponentMode ? null`：可选 `"prome_independ"`（独立组件窗口）或 `"prome_fushion"`（整合模式）；指定时会在启动前同步写入 `~/.config/Kingsoft/Office.conf` 的 `AppComponentMode` 以避免文件管理器打开文档时二进制与启动脚本模式不一致导致直接退出，默认 `null` 遵循 `~/.config/Kingsoft/Office.conf`（同时修复了上游启动脚本解析 `[6.0]` 段落与处理 `file://` URI 的缺陷）
 
 ```nix
 (pkgs.wpsoffice.override {

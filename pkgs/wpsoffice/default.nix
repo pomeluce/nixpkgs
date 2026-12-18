@@ -86,8 +86,62 @@ let
   oldSectionLine = ''local section_line=$(awk '/^\[6.0\]/{print NR}' "''${gConfigPath}")'';
   fixedSectionLine = ''local section_line=$(awk '/^\[6\.0\]/{print NR; exit}' "''${gConfigPath}")'';
 
+  needsIniHelper = disableForceLogin || appComponentMode != null;
+
   wrapperPreRun = lib.concatStringsSep "\n" (
     lib.filter (s: s != "") [
+      ''
+        # Normalize local file:// URIs (e.g. from desktop %U file managers) to decoded local paths.
+        # Avoids upstream wps launcher bugs: missing /prometheus in fusion mode on gIsUrl=1,
+        # broken fallback when python3/xargs are absent, and mixed URI/path argument drops.
+        _wps_decode_file_uri() {
+          local uri="$1"
+          local raw=""
+          if [[ "$uri" =~ ^[Ff][Ii][Ll][Ee]://([^/]*)(/.*)$ ]]; then
+            local host_lc="''${BASH_REMATCH[1],,}"
+            local local_host_lc="''${HOSTNAME:-}"
+            local_host_lc="''${local_host_lc,,}"
+            if [[ -z "$host_lc" || "$host_lc" == "localhost" || ( -n "$local_host_lc" && ( "$host_lc" == "$local_host_lc" || "$host_lc" == "''${local_host_lc%%.*}" ) ) ]]; then
+              raw="''${BASH_REMATCH[2]}"
+            else
+              _wps_decoded="$uri"
+              return 0
+            fi
+          else
+            _wps_decoded="$uri"
+            return 0
+          fi
+
+          local out="" hex byte rest="$raw"
+          while [[ "$rest" == *%* ]]; do
+            out+="''${rest%%%*}"
+            rest="''${rest#*%}"
+            if [[ "$rest" =~ ^([0-9A-Fa-f]{2}) ]]; then
+              hex="''${BASH_REMATCH[1]}"
+              rest="''${rest:2}"
+              if [[ "$hex" == "00" ]]; then
+                out+="%00"
+              else
+                printf -v byte '%b' "\\x''${hex}"
+                out+="$byte"
+              fi
+            else
+              out+="%"
+            fi
+          done
+          _wps_decoded="''${out}''${rest}"
+        }
+
+        if (( $# > 0 )); then
+          _wps_args=()
+          for _wps_arg in "$@"; do
+            _wps_decode_file_uri "$_wps_arg"
+            _wps_args+=("$_wps_decoded")
+          done
+          set -- "''${_wps_args[@]}"
+          unset _wps_args _wps_arg _wps_decoded
+        fi
+      ''
       (lib.optionalString forceXcb ''
         unset WAYLAND_DISPLAY
         export QT_QPA_PLATFORM=xcb
@@ -105,7 +159,7 @@ let
           export FONTCONFIG_FILE="$HOME/.config/Kingsoft/fonts/fonts.conf"
         fi
       '')
-      (lib.optionalString disableForceLogin ''
+      (lib.optionalString needsIniHelper ''
         _wps_ensure_ini_entries() {
           local file="$1"
           local section="$2"
@@ -205,7 +259,23 @@ let
             ${coreutils}/bin/rm -f "$tmp"
           fi
         }
+      '')
+      (lib.optionalString (appComponentMode != null) ''
+        # WPS binaries (office6/wps, office6/wpsoffice, etc.) read AppComponentMode
+        # directly from Office.conf when invoked with file arguments and exit(255)
+        # if it conflicts with the launcher binary being executed.
+        _wps_sync_component_mode() {
+          [[ -n "''${HOME:-}" ]] || return 0
+          local conf_dir="$HOME/.config/Kingsoft"
+          ${coreutils}/bin/mkdir -p "$conf_dir" 2>/dev/null || return 0
 
+          _wps_ensure_ini_entries "$conf_dir/Office.conf" "6.0" \
+            'wpsoffice\Application%20Settings\AppComponentMode=${appComponentMode}'
+        }
+
+        _wps_sync_component_mode || true
+      '')
+      (lib.optionalString disableForceLogin ''
         _wps_disable_force_login() {
           [[ -n "''${HOME:-}" ]] || return 0
           local conf_dir="$HOME/.config/Kingsoft"
@@ -426,13 +496,11 @@ stdenv.mkDerivation {
         --replace-fail ${lib.escapeShellArg oldConfigDirLine} ${lib.escapeShellArg fixedConfigDirLine} \
         --replace-fail ${lib.escapeShellArg oldSectionLine} ${lib.escapeShellArg fixedSectionLine}
 
-      ${lib.optionalString (appComponentMode != null) ''
-        # Force requested component mode (e.g. prome_independ) without relying on Office.conf
+      if [[ "$bin" == "wps" ]]; then
+        # Quote substring check so relative paths containing spaces in the first 7 chars don't fail
         substituteInPlace "$out/bin/$bin" \
-          --replace-fail \
-            'if [ -z "$currentMode" ]; then' \
-            $'currentMode="${appComponentMode}"\n\tif [ -z "$currentMode" ]; then'
-      ''}
+          --replace-fail '[ ''${gFilePath:0:7} = "file://" ]' '[ "''${gFilePath:0:7}" = "file://" ]'
+      fi
 
       wrapArgs=(
         --suffix PATH : "${wrapperBinPath}"
