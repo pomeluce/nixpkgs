@@ -42,9 +42,10 @@
   dbus,
   libpulseaudio,
   pango,
-  # Compatibility fonts for SimSun/SimHei (宋体/黑体)
-  noto-fonts-cjk-sans,
-  noto-fonts-cjk-serif,
+  # Static CJK fonts for SimSun/SimHei (宋体/黑体) and Qt 5.12 UI compatibility
+  # (WPS's bundled Qt 5.12 lacks FC_VARIABLE support and renders -VF fonts as Thin/ExtraLight)
+  noto-fonts-cjk-sans-static,
+  noto-fonts-cjk-serif-static,
   # Customization knobs (aligned with AUR wps-office-365 PKGBUILD & comments)
   withCloudService ? true,
   withCompatFonts ? true,
@@ -342,9 +343,8 @@ stdenv.mkDerivation {
         ttf-wps-fonts-1.0/wingdng3.ttf
       (
         shopt -s failglob
-        # Exclude NotoSansMonoCJK* so 黑体/SimHei maps to proportional Noto Sans CJK SC
-        ln -s "${noto-fonts-cjk-serif}"/share/fonts/opentype/noto-cjk/* "$prefix/fonts/cjk-serif/"
-        ln -s "${noto-fonts-cjk-sans}"/share/fonts/opentype/noto-cjk/NotoSansCJK* "$prefix/fonts/cjk-sans/"
+        ln -s "${noto-fonts-cjk-serif-static}"/share/fonts/opentype/noto-cjk/NotoSerifCJK*.ttc "$prefix/fonts/cjk-serif/"
+        ln -s "${noto-fonts-cjk-sans-static}"/share/fonts/opentype/noto-cjk/NotoSansCJK*.ttc "$prefix/fonts/cjk-sans/"
       )
 
       cat > "$prefix/fontconfig/fonts.conf" <<EOF
@@ -352,16 +352,37 @@ stdenv.mkDerivation {
       <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
       <fontconfig>
         <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
-        <include ignore_missing="yes">~/.config/Kingsoft/fonts/fonts.conf</include>
+
+        <!-- WPS bundles Qt 5.12 which lacks FC_VARIABLE support (QTBUG-74108) and
+             mis-parses FcRange weights on variable=true patterns as Normal at the
+             thinnest base master (Thin/ExtraLight). Reject variable=true entries
+             globally, and reject system Noto CJK -VF files (including their
+             Thin,Regular / named-instance entries) in favor of the static OTCs below. -->
+        <selectfont>
+          <rejectfont>
+            <glob>*NotoSansCJK*-VF*</glob>
+            <glob>*NotoSerifCJK*-VF*</glob>
+            <glob>*NotoSansMonoCJK*-VF*</glob>
+            <pattern>
+              <patelt name="variable">
+                <bool>true</bool>
+              </patelt>
+            </pattern>
+          </rejectfont>
+        </selectfont>
 
         <dir>$prefix/fonts</dir>
 
+        <!-- Alias only Regular+ static faces so 宋体/黑体 never resolve to Thin/ExtraLight/Light -->
         <match target="scan">
           <test name="file" compare="contains">
             <string>$prefix/fonts/cjk-serif/</string>
           </test>
           <test name="family">
             <string>Noto Serif CJK SC</string>
+          </test>
+          <test name="weight" compare="more_eq">
+            <const>regular</const>
           </test>
           <edit name="family" mode="append">
             <string>SimSun</string>
@@ -377,11 +398,16 @@ stdenv.mkDerivation {
           <test name="family">
             <string>Noto Sans CJK SC</string>
           </test>
+          <test name="weight" compare="more_eq">
+            <const>regular</const>
+          </test>
           <edit name="family" mode="append">
             <string>SimHei</string>
             <string>黑体</string>
           </edit>
         </match>
+
+        <include ignore_missing="yes">~/.config/Kingsoft/fonts/fonts.conf</include>
       </fontconfig>
       EOF
     ''}
