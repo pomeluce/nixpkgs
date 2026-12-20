@@ -9,9 +9,12 @@
   grammar ? null,
   inputScheme ? null,
   fuzzyPinyin ? [ ],
+  reverseStroke ? null,
   switches ? { },
   defaultPatch ? { },
   schemaPatch ? { },
+  mixedcodePatch ? { },
+  reversePatch ? { },
   extraFiles ? { },
 }:
 
@@ -36,6 +39,47 @@ let
     daniusp = "大牛双拼";
     sdpy = "首道双拼";
   };
+
+  # Schemes that have corresponding entries under wanxiang_algebra:/mixed/ and /reverse/
+  mixedSchemes = [
+    "quanpin"
+    "zrm"
+    "zrlong"
+    "hxlong"
+    "flypy"
+    "sogou"
+    "mspy"
+    "znabc"
+    "ziguang"
+    "pyjj"
+    "gbpy"
+    "sdpy"
+  ];
+
+  reverseSchemes = [
+    "quanpin"
+    "zrm"
+    "zrlong"
+    "hxlong"
+    "flypy"
+    "sogou"
+    "mspy"
+    "znabc"
+    "ziguang"
+    "pyjj"
+    "gbpy"
+    "lxsq"
+    "ltsp"
+    "daniusp"
+    "sdpy"
+  ];
+
+  validReverseStrokes = [
+    "hspzn"
+    "hupvd"
+    "hspvd"
+    "hslzy"
+  ];
 
   fuzzyMap = {
     nl = "模糊音_nl";
@@ -67,6 +111,15 @@ let
         throw "rime-vientiane: invalid fuzzyPinyin entries [${lib.concatStringsSep ", " invalidFuzzy}]. Valid options: ${lib.concatStringsSep ", " (builtins.attrNames fuzzyMap)}"
       else
         true;
+
+  validReverseStrokeCheck =
+    if
+      reverseStroke != null
+      && !(builtins.isString reverseStroke && builtins.elem reverseStroke validReverseStrokes)
+    then
+      throw "rime-vientiane: invalid reverseStroke '${toString reverseStroke}'. Valid options: ${lib.concatStringsSep ", " validReverseStrokes}"
+    else
+      true;
 
   invalidExtraFiles = builtins.filter (
     name: name == "" || lib.hasPrefix "/" name || lib.elem ".." (lib.splitString "/" name)
@@ -115,6 +168,57 @@ let
 
   schemaCustomFile = yamlFormat.generate "wanxiang.custom.yaml" {
     patch = baseSchemaPatch;
+  };
+
+  mixedcodeAlgebraPatch =
+    if inputScheme != null && builtins.elem inputScheme mixedSchemes then
+      {
+        "speller/algebra" = {
+          __patch = [
+            "wanxiang_algebra:/mixed/混合派生"
+            "wanxiang_algebra:/mixed/${schemeMap.${inputScheme}}"
+            "wanxiang_algebra:/26jian"
+          ];
+        };
+      }
+    else
+      { };
+
+  effectiveMixedcodePatch = lib.recursiveUpdate mixedcodeAlgebraPatch mixedcodePatch;
+  hasMixedcodePatch = effectiveMixedcodePatch != { };
+  mixedcodeCustomFile = yamlFormat.generate "wanxiang_mixedcode.custom.yaml" {
+    patch = effectiveMixedcodePatch;
+  };
+
+  hasReverseSchemeAlgebra = inputScheme != null && builtins.elem inputScheme reverseSchemes;
+  reverseAlgebraPatch =
+    if hasReverseSchemeAlgebra || reverseStroke != null then
+      let
+        effectiveReverseScheme = if hasReverseSchemeAlgebra then inputScheme else "quanpin";
+        effectiveReverseStroke =
+          if reverseStroke != null then
+            reverseStroke
+          else if effectiveReverseScheme == "lxsq" then
+            "hslzy"
+          else
+            "hspzn";
+      in
+      {
+        "speller/algebra" = {
+          __patch = [
+            "wanxiang_algebra:/reverse/${schemeMap.${effectiveReverseScheme}}"
+            "wanxiang_algebra:/reverse/${effectiveReverseStroke}"
+            "wanxiang_algebra:/26jian"
+          ];
+        };
+      }
+    else
+      { };
+
+  effectiveReversePatch = lib.recursiveUpdate reverseAlgebraPatch reversePatch;
+  hasReversePatch = effectiveReversePatch != { };
+  reverseCustomFile = yamlFormat.generate "wanxiang_reverse.custom.yaml" {
+    patch = effectiveReversePatch;
   };
 
   switchesJson = builtins.toFile "wanxiang-switches.json" (builtins.toJSON switches);
@@ -215,6 +319,7 @@ let
 in
 assert validSchemeCheck;
 assert validFuzzyCheck;
+assert validReverseStrokeCheck;
 assert validGrammarCheck;
 assert validExtraFilesCheck;
 
@@ -271,6 +376,12 @@ stdenvNoCC.mkDerivation {
   ''
   + lib.optionalString (!hasSwitchesPatch && hasBaseSchemaPatch) ''
     install -Dm644 "${schemaCustomFile}" "$out/share/rime-data/wanxiang.custom.yaml"
+  ''
+  + lib.optionalString hasMixedcodePatch ''
+    install -Dm644 "${mixedcodeCustomFile}" "$out/share/rime-data/wanxiang_mixedcode.custom.yaml"
+  ''
+  + lib.optionalString hasReversePatch ''
+    install -Dm644 "${reverseCustomFile}" "$out/share/rime-data/wanxiang_reverse.custom.yaml"
   ''
   + extraFilesInstall
   + ''

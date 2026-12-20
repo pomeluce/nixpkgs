@@ -112,10 +112,11 @@ i18n.inputMethod = {
 `rime-vientiane` 默认保持纯净上游配置（仅软链挂载 `rime-vientiane-grammar`），可通过 `.override` 按需声明式注入个人习惯：
 
 - `withGrammar ? true` / `grammar ? rime-vientiane-grammar`：是否内置 `wanxiang-lts-zh-hans.gram` 软链
-- `inputScheme ? null`：输入方案（如 `"flypy"`、`"zrm"`、`"mspy"` 等，自动生成 `wanxiang_algebra` patch）
+- `inputScheme ? null`：输入方案（如 `"flypy"`、`"zrm"`、`"mspy"` 等），自动生成主方案 `wanxiang.custom.yaml` 以及对应的中英混输 `wanxiang_mixedcode.custom.yaml`、拆分/笔画反查 `wanxiang_reverse.custom.yaml` 的 `wanxiang_algebra` patch（仅对上游 `wanxiang_algebra.yaml` 存在对应转写段落的方案生成，避免非法引用）
 - `fuzzyPinyin ? [ ]`：模糊音列表（如 `[ "nl" "en_eng" "z_zh" ]`）
+- `reverseStroke ? null`：反查笔画映射（`"hspzn"` / `"hupvd"` / `"hspvd"` / `"hslzy"`；默认 `lxsq` 自动匹配 `"hslzy"`，其余为 `"hspzn"`）
 - `switches ? { }`：按开关名精准覆盖 `reset` / `states`（不破坏上游 `switches` 结构）
-- `defaultPatch ? { }` / `schemaPatch ? { }`：透传写入 `default.custom.yaml` / `wanxiang.custom.yaml` 的 `patch:`
+- `defaultPatch ? { }` / `schemaPatch ? { }` / `mixedcodePatch ? { }` / `reversePatch ? { }`：分别透传写入 `default.custom.yaml`、`wanxiang.custom.yaml`、`wanxiang_mixedcode.custom.yaml`、`wanxiang_reverse.custom.yaml` 的 `patch:`
 - `extraFiles ? { }`：额外写入 `$out/share/rime-data/` 的静态文件或字符串
 
 ```nix
@@ -390,6 +391,7 @@ nix store gc              # 实际清理
 - 默认保持纯净上游配置，建议在下游通过 `.override` 传入个人习惯（生成的 `*.custom.yaml` 在构建期写出）
 - 在 `fcitx5-rime` 中通过 `rimeDataPkgs` 直接替代默认 `pkgs.rime-data` 使用，避免全局 `default.yaml` 冲突
 - `rime-vientiane` 通过软链挂载独立包 `rime-vientiane-grammar`（约 366 MB），调整 `.override` 参数或升级方案版本时不会重复下载语法模型
+- Nix Store 中所有文件的时间戳均固定为 `1970-01-01`，`librime` 可能因 mtime 仍为 `0` 而跳过重建缓存；调整 `.override` 参数后若未生效，建议清理用户目录下的 `build/`（如 `rm -rf ~/.local/share/fcitx5/rime/build`）再重新部署
 
 **WPS Office：**
 
