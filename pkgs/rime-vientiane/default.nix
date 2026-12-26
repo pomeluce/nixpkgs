@@ -19,7 +19,7 @@
 }:
 
 let
-  version = "18.4.1";
+  version = "18.4.2";
 
   schemeMap = {
     quanpin = "全拼";
@@ -329,7 +329,7 @@ stdenvNoCC.mkDerivation {
 
   src = fetchurl {
     url = "https://github.com/amzxyz/rime-wanxiang/releases/download/v${version}/rime-wanxiang-base.zip";
-    hash = "sha256-UF+XpM9m/FOjCclBB+ds7CdkktBTm4H1rhiUIdhCtt4=";
+    hash = "sha256-NPT8uA8csKQ4HzYKsQ8iSSV3sAIfeUihRltaW23he4Q=";
   };
 
   nativeBuildInputs = [
