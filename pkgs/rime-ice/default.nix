@@ -12,7 +12,7 @@
 }:
 
 let
-  version = "nightly-unstable-2026-12-14";
+  version = "nightly-unstable-2026-12-23";
 
   validSchemasCheck =
     if schemas != null && !(builtins.isList schemas && schemas != [ ] && lib.all builtins.isString schemas) then
@@ -204,9 +204,9 @@ stdenvNoCC.mkDerivation {
     repo = "rime-ice";
     # version 是展示用的日期字符串, rev 才是实际 commit hash
     # nix-update --version=branch=main 会同时更新两者
-    rev = "a324536f15d62f0f46315c4ee93f58d01d294342";
+    rev = "1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9";
     fetchSubmodules = true;
-    hash = "sha256-OMnjYyg2Mi2wlTnSDJWrk4FnrtRiKGAxwzB0bWJepGo=";
+    hash = "sha256-JUNXD7Ln8ul8GjBjWc61DzkgSxX682Fd5am8Yr4yD/0=";
   };
 
   nativeBuildInputs = lib.optional hasAnySchemaSwitches (python3.withPackages (ps: [ ps.pyyaml ]));
