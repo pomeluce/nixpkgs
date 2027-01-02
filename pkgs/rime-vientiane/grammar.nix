@@ -6,11 +6,11 @@
 
 stdenvNoCC.mkDerivation {
   pname = "rime-vientiane-grammar";
-  version = "2026-12-13";
+  version = "2026-12-22";
 
   src = fetchurl {
     url = "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram";
-    hash = "sha256-j68GaYigD90x4NgPIx4LjbjqePNBKzIUxwD9PrtTrw4=";
+    hash = "sha256-9SQpnjQneIPzYGjsLNA2uskdFmVsOfZieckUCKoKdCs=";
   };
 
   dontUnpack = true;
